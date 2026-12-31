@@ -125,3 +125,10 @@ is two blank digits followed by 4 and 2.
   multiplexer would find a use
 - A binary to BCD converter in front of `display4`
 - Running it on an FPGA board with a real display
+
+## Gate-level version in Logisim
+
+This model describes the decoder by its function table and has no gates in it. Later I rebuilt the same chip in
+Logisim Evolution from NAND gates only, with the pinout and the structure of the logic diagram in the datasheet.
+That circuit is checked against the same function table T1 in all 128 input combinations. It is in a separate
+repository, [Logisim-LS247-NAND-Decoder](https://github.com/1337leets/Logisim-LS247-NAND-Decoder).

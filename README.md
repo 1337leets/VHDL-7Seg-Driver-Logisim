@@ -1,9 +1,13 @@
-# VHDL Seven-Segment Driver
+# VHDL Seven-Segment Driver and Logisim Decoder
 
 A BCD to seven-segment decoder written in VHDL after the SN74LS247 chip, and a four-digit display driver built
 from four copies of it. I wrote it to practise VHDL beyond the small exercises of a course, and to see how separate
 blocks are described on their own and then wired together in a top-level design. Everything is checked with
 self-checking testbenches in GHDL. It has only been simulated and has not been run on an FPGA.
+
+The VHDL model describes the chip by its function table and has no gates in it. To see the same chip at gate
+level, I also rebuilt it in Logisim Evolution from NAND gates only, with the pinout and the structure of the
+logic diagram in the datasheet. That version is described in [Gate-level version in Logisim](#gate-level-version-in-logisim).
 
 ## Repository structure
 
@@ -18,7 +22,10 @@ tb/
 course/
   mux_4x1.vhd        4-to-1 multiplexer from a course exercise
   tb_mux_4x1.vhd     exhaustive testbench for it
-docs/images/         waveform screenshots from GTKWave
+logisim/
+  ls247_nand.circ    NAND-only SN74LS247, open it in Logisim Evolution
+  design/            scripts that derive, generate and check the circuit
+docs/images/         waveform screenshots from GTKWave and the Logisim schematic
 Makefile
 ```
 
@@ -57,6 +64,76 @@ The four BCD digits come in on `bcd(15 downto 0)` with the leftmost digit in the
 `course/mux_4x1.vhd` is a 4-to-1 multiplexer I wrote while learning VHDL in ELM4070 Microcontroller Based System Design
 at Yildiz Technical University (YTU). It is kept as written, apart from a header comment. The testbench next to it was added later and tries all 64
 combinations of the data and select inputs.
+
+## Gate-level version in Logisim
+
+![Logisim schematic](docs/images/ls247-nand-logisim-schematic.png)
+
+`logisim/ls247_nand.circ` is the SN74LS247 built in Logisim Evolution 4.1 from NAND gates only. It follows the
+same function table T1 as the VHDL model, and the pin numbers next to each pin are the ones of the 16-pin DIP
+package (A 7, B 1, C 2, D 6, LT 3, BI/RBO 4, RBI 5, a 13, b 12, c 11, d 10, e 9, f 15, g 14).
+
+I kept the structure of the logic diagram on page 4 of the datasheet and only replaced its gates with NANDs.
+
+- **Input stage.** A, B and C go through a NAND with `LT`, which gives their complements and forces them high
+  during a lamp test. D only gets an inverter, as in the TI diagram. A second NAND with the `BI/RBO` node gives
+  the true signals, which are forced high when the digit is blanked.
+- **Segment logic.** For every segment I wrote down when it is off and minimised that into a sum of products.
+  Each product is one NAND, and one more NAND combines them, which is the same as AND gates into an OR. The
+  number of products per segment is the same as the number of AND gates in the TI diagram.
+- **Output stage.** A NAND wired as an inverter takes the place of the NOR in the TI diagram, and a final
+  open-drain NAND (a 74HC03 gate) drives the pin, with a pull-up as the load.
+- **Ripple blanking.** A 6-input NAND detects a zero with `RBI` low and `LT` high and pulls the `BI/RBO` node
+  low through an open-drain gate. The same node goes back into the input stage, so blanking from outside and
+  ripple blanking work through one pin, as on the real chip. Unlike the VHDL model, BI and RBO are not split.
+
+The segment off equations (a prime means the complement):
+
+| Segment | Off when |
+|---|---|
+| a | CB'A' + D'C'B'A + DB |
+| b | CB'A + CBA' + DB |
+| c | C'BA' + DC |
+| d | CB'A' + CBA + D'C'B'A |
+| e | A + CB' |
+| f | BA + C'B + D'C'A |
+| g | CBA + D'C'B' (this term also needs `LT` high) |
+
+I could not read every crossing in the scanned TI diagram, so I derived the equations from the function table.
+The gates are not guaranteed to be the exact ones inside the chip, but the behaviour is the same.
+
+| Gate | Count | Package |
+|---|---|---|
+| 2-input NAND | 27 | 7 x 74HC00 |
+| 3-input NAND | 12 | 4 x 74HC10 |
+| 4-input NAND | 3 | 2 x 74HC20 |
+| 6-input NAND | 1 | 1 x 74HC30, two inputs tied high |
+| 2-input open-drain NAND | 8 | 2 x 74HC03 |
+
+That is 51 gates in 16 packages. The two gates at the bottom of the schematic are a test fixture that pulls
+`BI/RBO` low from outside, and they are not part of the decoder.
+
+### Checking it
+
+The circuit file is not drawn by hand. `logisim/design/` holds the scripts that make and check it.
+
+```
+design.py        segment equations derived from table T1
+netlist.py       NAND gate list and a 128-case check in Python
+gen_logisim.py   writes ls247_nand.circ from the gate list
+compare.py       compares Logisim's truth table with table T1
+check.sh         runs the whole check and renders the schematic
+Render.java      draws the circuit to a PNG with Logisim's own drawing code
+table.txt        truth table printed by Logisim
+```
+
+`netlist.py` simulates the gate list for all 128 combinations of `D C B A`, `LT`, `RBI` and `BI`. `check.sh`
+runs Logisim from the command line with `-t table` and compares its truth table with table T1 in the same way.
+Both give 128 rows and 0 mismatches. `check.sh` expects Logisim Evolution 4.1 and a Java 21 runtime, whose paths
+can be set with `LOGISIM_JAR` and `LS247_JRE`.
+
+To try it by hand, open `ls247_nand.circ`, switch to the poke tool and click the input pins. The display at the
+top right shows the digit.
 
 ## Requirements
 
@@ -117,7 +194,7 @@ is two blank digits followed by 4 and 2.
 - `display4` drives all 28 segment lines at once, which needs 28 output pins. Real multi-digit displays are usually
   multiplexed so that one decoder serves all digits in turn.
 - The outputs are plain logic levels. The chip's open-collector outputs that sink current from the LEDs are not modelled,
-  and neither are propagation delays.
+  and neither are propagation delays. The Logisim version does model the open-drain outputs and the shared BI/RBO pin.
 
 ## Possible improvements
 
@@ -125,10 +202,3 @@ is two blank digits followed by 4 and 2.
   multiplexer would find a use
 - A binary to BCD converter in front of `display4`
 - Running it on an FPGA board with a real display
-
-## Gate-level version in Logisim
-
-This model describes the decoder by its function table and has no gates in it. Later I rebuilt the same chip in
-Logisim Evolution from NAND gates only, with the pinout and the structure of the logic diagram in the datasheet.
-That circuit is checked against the same function table T1 in all 128 input combinations. It is in a separate
-repository, [Logisim-LS247-NAND-Decoder](https://github.com/1337leets/Logisim-LS247-NAND-Decoder).
